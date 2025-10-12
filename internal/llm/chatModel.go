@@ -1,24 +1,23 @@
-package chatModel
-
+package llm
 
 import (
-    "context"
-    "os"
-    
-    "github.com/cloudwego/eino/components/model"
-    "github.com/cloudwego/eino-ext/components/model/openai"
+	"context"
+	"me/config"
+
+	"github.com/cloudwego/eino-ext/components/model/openai"
+	"github.com/cloudwego/eino/components/model"
 )
 
-func NewChatModel(ctx context.Context) model.ToolCallingChatModel {
-    chatModel, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-        APIKey:  os.Getenv("OPENAI_API_KEY"),  
-        Model:   os.Getenv("CHAT_MODEL_NAME"), 
-        BaseURL: os.Getenv("BASEURL"),         
-    })
-    
-    if err != nil {
-        panic(err)
-    }
-    
-    return chatModel
+func NewChatModel(ctx context.Context, cfg config.ChatModelConfig) model.ToolCallingChatModel {
+	chatModel, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
+		BaseURL: cfg.BaseURL,
+	})
+
+	if err != nil {
+		panic(err)
+	}
+
+	return chatModel
 }

@@ -5,20 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"me/config"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-func NewRedis(ctx context.Context, indexName, keyPrefix string, dim int) (*redis.Client, error) {
+func NewRedis(ctx context.Context, cfg *config.Config) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
-		Addr:          "localhost:6379",
+		Addr:          cfg.Redis.Addr,
 		Username:      "default",
-		Password:      "123456",
+		Password:      cfg.Redis.Password,
+		DB:            cfg.Redis.DB,
 		Protocol:      2,
 		UnstableResp3: true,
 	})
-	err := checkIndex(ctx, client, indexName, keyPrefix, dim)
+	err := checkIndex(ctx, client, cfg.RAG.IndexName, cfg.RAG.KeyPrefix, cfg.RAG.Dimension)
 
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -26,6 +28,35 @@ func NewRedis(ctx context.Context, indexName, keyPrefix string, dim int) (*redis
 		}
 	}
 	return client, nil
+}
+
+// IndexExists 检查索引是否存在且包含数据
+func IndexExists(ctx context.Context, client *redis.Client, indexName string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	result, err := client.Do(ctx, "FT.INFO", indexName).Result()
+	if err != nil {
+		return false
+	}
+
+
+	if info, ok := result.([]interface{}); ok {
+		for i := 0; i < len(info)-1; i++ {
+			if key, ok := info[i].(string); ok && key == "num_docs" {
+				switch v := info[i+1].(type) {
+				case string:
+					return v != "0"
+				case int64:
+					return v != 0
+				case int:
+					return v != 0
+				}
+			}
+		}
+	}
+
+	return false
 }
 
 func checkIndex(ctx context.Context, client *redis.Client, indexName, keyPrefix string, dim int) error {

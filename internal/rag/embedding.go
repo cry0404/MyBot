@@ -1,25 +1,21 @@
 package rag
 
-import( 
-	"os"
-"context"
-"github.com/cloudwego/eino/components/embedding"
-"github.com/cloudwego/eino-ext/components/embedding/openai"
+import (
+	"context"
+	"me/config"
+
+	"github.com/cloudwego/eino-ext/components/embedding/openai"
+	"github.com/cloudwego/eino/components/embedding"
 )
 
-
-func NewEmbedder(ctx context.Context) embedding.Embedder{
+func NewEmbedder(ctx context.Context, cfg config.EmbedderConfig) embedding.Embedder {
 	embedder, err := openai.NewEmbedder(ctx, &openai.EmbeddingConfig{
-		APIKey: os.Getenv("EMBED_API_KEY"),
-		Model: os.Getenv("MODEL_NAME"),
-		BaseURL: os.Getenv("BASEURL"),
+		APIKey:  cfg.APIKey,
+		Model:   cfg.Model,
+		BaseURL: cfg.BaseURL,
 	})
-	defer func() {
-		recover()
-	}()
 	if err != nil {
 		panic(err)
 	}
 	return embedder
-
 }
