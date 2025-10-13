@@ -48,7 +48,7 @@ func (l *LoggerCallbacks) OnStartWithStreamInput(ctx context.Context, info *call
 // 输出: *schema.Message
 func createRAGGraph(ctx context.Context, cfg *config.Config) (compose.Runnable[map[string]any, *schema.Message], error) {
 	// 注册全局回调处理器
-	callbacks.AppendGlobalHandlers(&LoggerCallbacks{})
+	//callbacks.AppendGlobalHandlers(&LoggerCallbacks{})
 
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {

@@ -21,7 +21,7 @@ func main() {
 
 	ctx := context.Background()
 
-	// ==================== 索引构建部分 ====================
+
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {
 		log.Fatal("create redis failed: ", err)
