@@ -1,28 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"log"
 	"me/config"
-	"me/internal/llm"
 	"me/internal/rag"
 	"me/internal/redis"
-
-	//	"github.com/cloudwego/eino/compose"
-	"github.com/cloudwego/eino/schema"
-	//ri "github.com/redis/go-redis/v9"
+	"os"
+	"strings"
 )
 
-/*
-type Config struct {
-	redis  *ri.Client
-	indexer
-	retriever
-	embedder
-}*/
-
-// 在 main.go 中初始化一个通用的 Config 实例
 func main() {
 	// 加载配置
 	cfg, err := config.LoadConfig()
@@ -32,6 +21,7 @@ func main() {
 
 	ctx := context.Background()
 
+	// ==================== 索引构建部分 ====================
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {
 		log.Fatal("create redis failed: ", err)
@@ -45,63 +35,80 @@ func main() {
 	isFirstLoad := !redis.IndexExists(ctx, redisClient, cfg.RAG.IndexName)
 
 	if isFirstLoad {
-		fmt.Println("First load detected, building index...")
+		fmt.Println("Index structure exists but no data found, building index...")
 		err = rag.IndexStore2Redis(splitter, indexer, cfg.RAG.DocsDir)
 		if err != nil {
 			log.Fatal("failed to create index in redis: ", err)
 		}
 		fmt.Println("Index built successfully!")
 	} else {
-		fmt.Println("Index already exists, skipping index building...")
+		fmt.Println("Index already exists with data, skipping index building...")
 	}
 
-	// 初始化 Retriever
-	retriever := rag.NewRetriver(redisClient, embedder, cfg.RAG.IndexName)
-
-	// 使用配置初始化 ChatModel
-	chatModel := llm.NewChatModel(ctx, cfg.ChatModel)
-
-	// 定义一个测试查询
-	userQuery := "cry 是一个怎样的人？"
-
-	// 方案1: 最简单直接的方式（推荐先用这个跑起来）
-	fmt.Println("=== Starting RAG Query ===")
-	fmt.Printf("Query: %s\n\n", userQuery)
-
-	// 1. 检索相关文档
-	docs, err := retriever.Retrieve(ctx, userQuery)
+	// ==================== RAG Chatbot 部分 ====================
+	ragGraph, err := createRAGGraph(ctx, cfg)
 	if err != nil {
-		log.Fatal("retrieval failed: ", err)
+		log.Fatal("failed to create RAG graph: ", err)
 	}
 
-	fmt.Printf("Retrieved %d documents\n", len(docs))
+	// 创建对话管理器（保留最近 10 轮对话）
+	conversation := rag.NewConversationManager(10)
 
-	// 2. 构建 prompt - 将检索到的文档整合到提示词中
-	var contextStr string
-	for i, doc := range docs {
-		contextStr += fmt.Sprintf("\n[Document %d]:\n%s\n", i+1, doc.Content)
+	// 交互式循环问答
+	fmt.Println("\n=== RAG Chatbot Started ===")
+	fmt.Println("Commands:")
+	fmt.Println("  - Type your question to chat")
+	fmt.Println("  - Type 'clear' to clear conversation history")
+	fmt.Println("  - Type 'history' to show conversation count")
+	fmt.Println("  - Type 'exit' or 'quit' to exit")
+	fmt.Println("=============================")
+	fmt.Println()
+
+	scanner := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("You: ")
+		if !scanner.Scan() {
+			break
+		}
+
+		userQuery := strings.TrimSpace(scanner.Text())
+
+		// 处理特殊命令
+		switch strings.ToLower(userQuery) {
+		case "exit", "quit":
+			fmt.Println("\nGoodbye!")
+			return
+		case "clear":
+			conversation.Clear()
+			fmt.Println("\n[Conversation history cleared]")
+			fmt.Println()
+			continue
+		case "history":
+			fmt.Printf("\n[Current conversation: %d rounds]\n\n", conversation.GetHistoryCount())
+			continue
+		case "":
+			continue
+		}
+
+		// 使用 Graph 执行查询
+		result, err := ragGraph.Invoke(ctx, map[string]any{
+			"query":             userQuery,
+			"message_histories": conversation.GetHistories(),
+		})
+		if err != nil {
+			fmt.Printf("\nError: %v\n\n", err)
+			continue
+		}
+
+		// 输出回答
+		fmt.Printf("\nCry: %s\n\n", result.Content)
+
+		// 更新历史记录
+		conversation.AddUserMessage(userQuery)
+		conversation.AddAssistantMessage(result)
 	}
 
-	promptContent := fmt.Sprintf(`Based on the following context, please answer the question.
-
-Context:
-%s
-
-Question: %s
-
-Answer:`, contextStr, userQuery)
-
-	// 3. 调用 LLM
-	messages := []*schema.Message{
-		schema.UserMessage(promptContent),
+	if err := scanner.Err(); err != nil {
+		log.Fatal("Error reading input: ", err)
 	}
-
-	resp, err := chatModel.Generate(ctx, messages)
-	if err != nil {
-		log.Fatal("chat model generate failed: ", err)
-	}
-
-	// 4. 输出结果
-	fmt.Println("\n=== RAG Response ===")
-	fmt.Println(resp.Content)
 }

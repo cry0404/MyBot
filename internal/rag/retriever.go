@@ -7,7 +7,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func NewRetriver(client *redis.Client, embedder embedding.Embedder, indexName string) *rr.Retriever {
+func NewRetriever(client *redis.Client, embedder embedding.Embedder, indexName string) *rr.Retriever {
 	ctx := context.Background()
 	r, err := rr.NewRetriever(ctx, &rr.RetrieverConfig{
 		Client:    client,
