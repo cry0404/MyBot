@@ -12,15 +12,7 @@ import (
 	"strings"
 )
 
-func main() {
-	// 加载配置
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		log.Fatal("failed to load config: ", err)
-	}
-
-	ctx := context.Background()
-
+func initInfrastructure(ctx context.Context, cfg *config.Config) {
 
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {
@@ -45,7 +37,18 @@ func main() {
 		fmt.Println("Index already exists with data, skipping index building...")
 	}
 
-	// ==================== RAG Chatbot 部分 ====================
+}
+func main() {
+	// 加载配置
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal("failed to load config: ", err)
+	}
+
+	ctx := context.Background()
+
+
+	initInfrastructure(ctx, cfg)
 	ragGraph, err := createRAGGraph(ctx, cfg)
 	if err != nil {
 		log.Fatal("failed to create RAG graph: ", err)

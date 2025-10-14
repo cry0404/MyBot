@@ -9,6 +9,7 @@ require (
 	github.com/cloudwego/eino-ext/components/indexer/redis v0.0.0-20251011073417-75b93b87b8a9
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.1
 	github.com/cloudwego/eino-ext/components/retriever/redis v0.0.0-20251011073417-75b93b87b8a9
+	github.com/gorilla/websocket v1.5.3
 	github.com/redis/go-redis/v9 v9.14.0
 	github.com/spf13/viper v1.21.0
 )

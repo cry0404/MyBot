@@ -11,6 +11,17 @@ type Config struct {
 	ChatModel ChatModelConfig `mapstructure:"chat_model"`
 	Redis     RedisConfig     `mapstructure:"redis"`
 	RAG       RAGConfig       `mapstructure:"rag"`
+	Bot       BotConfig       `mapstructure:"bot"`
+}
+
+type BotConfig struct {
+	QQ QQConfig `mapstructure:"qq"`
+}
+
+type QQConfig struct {
+	Enabled     bool   `mapstructure:"enabled"`
+	NapCatWSURL string `mapstructure:"napcat_ws_url"`
+	AccessToken string `mapstructure:"access_token"`
 }
 
 type EmbedderConfig struct {
@@ -48,7 +59,6 @@ func LoadConfig() (*Config, error) {
 	viper.SetEnvPrefix("ME")
 	viper.AutomaticEnv()
 
-
 	viper.BindEnv("embedder.api_key", "ME_EMBED_API_KEY")
 	viper.BindEnv("embedder.model", "ME_EMBED_MODEL_NAME")
 	viper.BindEnv("embedder.base_url", "ME_EMBED_BASEURL")
@@ -65,8 +75,11 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("rag.key_prefix", "ME_KEY_PREFIX")
 	viper.BindEnv("rag.docs_dir", "ME_DOCS_DIR")
 	viper.BindEnv("rag.top_k", "ME_TOP_K")
-	viper.BindEnv("rag.dimension", "ME_DENSION") 
+	viper.BindEnv("rag.dimension", "ME_DENSION")
 
+	viper.BindEnv("bot.qq.enabled", "ME_QQ_ENABLED")
+	viper.BindEnv("bot.qq.napcat_ws_url", "ME_QQ_NAPCAT_WS_URL")
+	viper.BindEnv("bot.qq.access_token", "ME_QQ_ACCESS_TOKEN")
 
 	viper.SetDefault("embedder.api_key", "")
 	viper.SetDefault("embedder.model", "text-embedding-3-small")
@@ -85,6 +98,10 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("rag.docs_dir", "./posts")
 	viper.SetDefault("rag.top_k", 5)
 	viper.SetDefault("rag.dimension", 1024)
+
+	viper.SetDefault("bot.qq.enabled", false)
+	viper.SetDefault("bot.qq.napcat_ws_url", "ws://localhost:3001")
+	viper.SetDefault("bot.qq.access_token", "")
 
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
