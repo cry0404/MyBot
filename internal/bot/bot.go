@@ -24,15 +24,14 @@ type Bot struct {
 }
 
 // NewBot 创建 Bot 实例
-func NewBot(cfg *config.Config, graph compose.Runnable[map[string]any, *schema.Message]) *Bot {
+func NewBot(cfg *config.Config, graph compose.Runnable[map[string]any, *schema.Message], qqAdapter *qq.QQAdapter) *Bot {
 	var platforms []types.PlatformAdapter
 
 	// 创建统一的消息 channel
 	msgChan := make(chan types.PlatformMessage, 100)
 
-	// 初始化各个平台的适配器
-	if cfg.Bot.QQ.Enabled {
-		qqAdapter := qq.NewQQAdapter(cfg.Bot.QQ.NapCatWSURL, cfg.Bot.QQ.AccessToken)
+	// 使用传入的 qqAdapter
+	if qqAdapter != nil {
 		qqAdapter.SetMessageChannel(msgChan) // 设置消息推送目标
 		platforms = append(platforms, qqAdapter)
 	}
@@ -44,8 +43,7 @@ func NewBot(cfg *config.Config, graph compose.Runnable[map[string]any, *schema.M
 		}
 	*/
 
-	// 创建会话管理器：保留10轮对话，30分钟过期
-	sessionManager := session.NewSessionManager(10, 30*time.Minute)
+	sessionManager := session.NewSessionManager(20, 30*time.Minute)
 
 	return &Bot{
 		RagGraph:       graph,
@@ -61,7 +59,6 @@ func NewBot(cfg *config.Config, graph compose.Runnable[map[string]any, *schema.M
 func (b *Bot) Start() error {
 	log.Println("Starting bot...")
 
-	// 启动所有平台适配器
 	for _, platform := range b.Platforms {
 		if err := platform.Start(); err != nil {
 			log.Printf("Failed to start platform: %v", err)
@@ -69,7 +66,6 @@ func (b *Bot) Start() error {
 		}
 	}
 
-	// 启动消息处理循环
 	go b.processMessages()
 
 	log.Println("Bot started successfully")
@@ -116,33 +112,29 @@ func (b *Bot) handleMessage(msg types.PlatformMessage) {
 	log.Printf("Received message from %s | Content: %s",
 		sess.GetSessionInfo(), msg.Message)
 
-	// 添加用户消息到会话历史
 	sess.ConversationManager.AddUserMessage(msg.Message)
 
-	// 准备 RAG Graph 的输入
 	input := map[string]any{
-		"query":        msg.Message,
-		"chat_history": sess.ConversationManager.GetHistories(),
+		"query":             msg.Message,
+		"message_histories": sess.ConversationManager.GetHistories(),
+		"message_type":      msg.MessageType,
+		"user_id":           msg.UserID,
+		"group_id":          msg.GroupID,
 	}
 
-	// 调用 RAG Graph 处理
 	response, err := b.RagGraph.Invoke(context.TODO(), input)
 	if err != nil {
 		log.Printf("Error invoking RAG graph: %v", err)
 		return
-	}
+	} //这部分直接给 ai 提供工具让其发送即可
 
-	// 添加助手回复到会话历史
 	sess.ConversationManager.AddAssistantMessage(response)
 
 	log.Printf("Response to %s | Content: %s",
 		sess.GetSessionInfo(), response.Content)
 
-	// TODO: 将回复发送回平台
-	// 这里需要扩展 PlatformAdapter 接口，添加发送消息的方法
 }
 
-// GetSessionStats 获取会话统计信息（用于调试和监控）
 func (b *Bot) GetSessionStats() map[string]interface{} {
 	totalSessions := b.SessionManager.GetSessionCount()
 	activeSessions := b.SessionManager.GetActiveSessions(5 * time.Minute)

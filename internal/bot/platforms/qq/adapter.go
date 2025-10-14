@@ -173,3 +173,32 @@ func (q *QQAdapter) convertToPlatformMessage(event *onebot.Event) types.Platform
 		SenderName:  event.Sender.Nickname,
 	}
 }
+
+// SendMessage 发送消息到 QQ
+func (q *QQAdapter) SendMessage(messageType string, userID, groupID int64, message string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if !q.isRunning || q.conn == nil {
+		return fmt.Errorf("QQ adapter is not running")
+	}
+
+	request := onebot.SendMessageRequest{
+		Action: "send_msg",
+		Params: onebot.SendMessageParams{
+			MessageType: messageType,
+			UserID:      userID,
+			GroupID:     groupID,
+			Message:     message,
+		},
+	}
+
+	err := q.conn.WriteJSON(request)
+	if err != nil {
+		return fmt.Errorf("failed to send message: %w", err)
+	}
+
+	log.Printf("[QQ] Message sent successfully - type: %s, user: %d, group: %d",
+		messageType, userID, groupID)
+	return nil
+}

@@ -5,6 +5,7 @@ import "time"
 type PlatformAdapter interface {
 	Start() error
 	Stop() error
+
 	SetMessageChannel(chan<- PlatformMessage) // 设置消息推送的目标 channel
 }
 

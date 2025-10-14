@@ -1,22 +1,52 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"log"
 	"me/config"
+	"me/internal/bot"
+	"me/internal/bot/platforms/qq"
 	"me/internal/rag"
 	"me/internal/redis"
 	"os"
-	"strings"
+	"os/signal"
+	"syscall"
+
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
+	ri "github.com/redis/go-redis/v9"
 )
 
-func initInfrastructure(ctx context.Context, cfg *config.Config) {
+// 创建的实例要一一收回， 考虑长期记忆存储功能
+func main() {
+	// 加载配置
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal("failed to load config: ", err)
+	}
+
+	ctx := context.Background()
+	redisClient, qqAdapter, ragGraph, err := initInfrastructure(ctx, cfg)
+	if err != nil {
+		log.Fatal("falied to initialize services: ", err)
+	}
+
+	bot := bot.NewBot(cfg, ragGraph, qqAdapter)
+
+	bot.Start()
+	signalChan := make(chan os.Signal, 1)
+
+	signal.Notify(signalChan, syscall.SIGINT, syscall.SIGTERM)
+	<-signalChan
+	stop(bot, redisClient)
+}
+
+func initInfrastructure(ctx context.Context, cfg *config.Config) (*ri.Client, *qq.QQAdapter, compose.Runnable[map[string]any, *schema.Message], error) {
 
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {
-		log.Fatal("create redis failed: ", err)
+		return nil, nil, nil, fmt.Errorf("create redis failed: %w", err)
 	}
 
 	embedder := rag.NewEmbedder(ctx, cfg.Embedder)
@@ -30,88 +60,36 @@ func initInfrastructure(ctx context.Context, cfg *config.Config) {
 		fmt.Println("Index structure exists but no data found, building index...")
 		err = rag.IndexStore2Redis(splitter, indexer, cfg.RAG.DocsDir)
 		if err != nil {
-			log.Fatal("failed to create index in redis: ", err)
+			return nil, nil, nil, fmt.Errorf("failed to create index in redis: %w", err)
 		}
 		fmt.Println("Index built successfully!")
 	} else {
 		fmt.Println("Index already exists with data, skipping index building...")
 	}
 
+	// 提前创建 QQAdapter，用于创建 RAG Graph 中的 Tool
+	var qqAdapter *qq.QQAdapter
+	if cfg.Bot.QQ.Enabled {
+		qqAdapter = qq.NewQQAdapter(cfg.Bot.QQ.NapCatWSURL, cfg.Bot.QQ.AccessToken)
+	}
+
+	ragGraph, err := createRAGGraph(ctx, cfg, qqAdapter)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to create RAG graph: %w", err)
+	}
+
+	return redisClient, qqAdapter, ragGraph, nil
 }
-func main() {
-	// 加载配置
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		log.Fatal("failed to load config: ", err)
+
+func stop(bot *bot.Bot, redisClient *ri.Client) error {
+
+	if err := bot.Stop(); err != nil {
+		log.Printf("Error stopping bot: %v", err)
 	}
 
-	ctx := context.Background()
-
-
-	initInfrastructure(ctx, cfg)
-	ragGraph, err := createRAGGraph(ctx, cfg)
-	if err != nil {
-		log.Fatal("failed to create RAG graph: ", err)
+	if err := redisClient.Close(); err != nil {
+		log.Printf("Error closing redis: %v", err)
 	}
 
-	// 创建对话管理器（保留最近 10 轮对话）
-	conversation := rag.NewConversationManager(10)
-
-	// 交互式循环问答
-	fmt.Println("\n=== RAG Chatbot Started ===")
-	fmt.Println("Commands:")
-	fmt.Println("  - Type your question to chat")
-	fmt.Println("  - Type 'clear' to clear conversation history")
-	fmt.Println("  - Type 'history' to show conversation count")
-	fmt.Println("  - Type 'exit' or 'quit' to exit")
-	fmt.Println("=============================")
-	fmt.Println()
-
-	scanner := bufio.NewScanner(os.Stdin)
-	for {
-		fmt.Print("You: ")
-		if !scanner.Scan() {
-			break
-		}
-
-		userQuery := strings.TrimSpace(scanner.Text())
-
-		// 处理特殊命令
-		switch strings.ToLower(userQuery) {
-		case "exit", "quit":
-			fmt.Println("\nGoodbye!")
-			return
-		case "clear":
-			conversation.Clear()
-			fmt.Println("\n[Conversation history cleared]")
-			fmt.Println()
-			continue
-		case "history":
-			fmt.Printf("\n[Current conversation: %d rounds]\n\n", conversation.GetHistoryCount())
-			continue
-		case "":
-			continue
-		}
-
-		// 使用 Graph 执行查询
-		result, err := ragGraph.Invoke(ctx, map[string]any{
-			"query":             userQuery,
-			"message_histories": conversation.GetHistories(),
-		})
-		if err != nil {
-			fmt.Printf("\nError: %v\n\n", err)
-			continue
-		}
-
-		// 输出回答
-		fmt.Printf("\nCry: %s\n\n", result.Content)
-
-		// 更新历史记录
-		conversation.AddUserMessage(userQuery)
-		conversation.AddAssistantMessage(result)
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Fatal("Error reading input: ", err)
-	}
+	return nil
 }

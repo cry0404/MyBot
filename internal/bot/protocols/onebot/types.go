@@ -57,3 +57,25 @@ const (
 	MetaEventTypeLifecycle = "lifecycle"
 )
 
+type SendMessageRequest struct {
+	Action string            `json:"action"`
+	Params SendMessageParams `json:"params"`
+	Echo   string            `json:"echo,omitempty"`
+}
+
+type SendMessageParams struct {
+	MessageType string `json:"message_type"` // private/group
+	UserID      int64  `json:"user_id,omitempty"`
+	GroupID     int64  `json:"group_id,omitempty"`
+	Message     string `json:"message"`
+}
+
+// SendMessageResponse 发送消息的响应
+type SendMessageResponse struct {
+	Status  string `json:"status"`
+	RetCode int    `json:"retcode"`
+	Data    struct {
+		MessageID int64 `json:"message_id"`
+	} `json:"data"`
+	Echo string `json:"echo"`
+}

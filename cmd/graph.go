@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"log"
 	"me/config"
+	"me/internal/bot/platforms/qq"
 	"me/internal/llm"
 	"me/internal/rag"
 	"me/internal/redis"
+	"me/tools"
 
 	"github.com/cloudwego/eino/callbacks"
 	"github.com/cloudwego/eino/components/prompt"
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
@@ -43,10 +46,10 @@ func (l *LoggerCallbacks) OnStartWithStreamInput(ctx context.Context, info *call
 	return ctx
 }
 
-// createRAGGraph 创建支持历史记录的 RAG Graph
-// 输入: map[string]any {"query": string, "message_histories": []*schema.Message}
+// createRAGGraph 创建支持历史记录和 Tool 的 RAG Graph
+// 输入: map[string]any {"query": string, "message_histories": []*schema.Message, "message_type": string, "user_id": int64, "group_id": int64}
 // 输出: *schema.Message
-func createRAGGraph(ctx context.Context, cfg *config.Config) (compose.Runnable[map[string]any, *schema.Message], error) {
+func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAdapter) (compose.Runnable[map[string]any, *schema.Message], error) {
 	// 注册全局回调处理器
 	//callbacks.AppendGlobalHandlers(&LoggerCallbacks{})
 
@@ -57,11 +60,34 @@ func createRAGGraph(ctx context.Context, cfg *config.Config) (compose.Runnable[m
 
 	embedder := rag.NewEmbedder(ctx, cfg.Embedder)
 	retriever := rag.NewRetriever(redisClient, embedder, cfg.RAG.IndexName)
-	chatModel := llm.NewChatModel(ctx, cfg.ChatModel)
+	baseChatModel := llm.NewChatModel(ctx, cfg.ChatModel)
+
+	// 创建发送消息的 Tool
+	sendMsgTool, err := tools.NewQQSendMessageTool(qqAdapter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create send message tool: %w", err)
+	}
+
+	toolInfo, err := sendMsgTool.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get tool info: %w", err)
+	}
+
+	chatModel, err := baseChatModel.WithTools([]*schema.ToolInfo{toolInfo})
+	if err != nil {
+		return nil, fmt.Errorf("failed to bind tools to chat model: %w", err)
+	}
+
+	toolsNode, err := compose.NewToolNode(ctx, &compose.ToolsNodeConfig{
+		Tools: []tool.BaseTool{sendMsgTool},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create tools node: %w", err)
+	}
 
 	// ChatTemplate 支持历史记录
 	chatTpl := prompt.FromMessages(schema.FString,
-		schema.SystemMessage("你现在需要基于检索到的内容，模仿 cry 的口吻来回答交流。注意，你现在就是 cry, 你不应该照搬我的博客中的内容，而是应该有总结有自己思想的简洁提炼回答。"),
+		schema.SystemMessage("你现在需要基于检索到的内容，模仿 cry 的口吻来回答交流。注意，你现在就是 cry, 你不应该照搬我的博客中的内容，而是应该有总结有自己思想的简洁提炼回答。回答完成后，请使用 send_qq_message 工具发送消息给用户。"),
 		schema.MessagesPlaceholder("message_histories", true), // 插入历史对话
 		schema.UserMessage(`Context:
 {context}
@@ -76,12 +102,11 @@ Answer based on the context above:`),
 		nodeFormatter = "formatter"
 		nodeTemplate  = "template"
 		nodeModel     = "model"
+		nodeTools     = "tools"
 	)
 
-	// Graph 输入改为 map[string]any， 没有实现 streamReader
 	g := compose.NewGraph[map[string]any, *schema.Message]()
 
-	// Retriever 节点：从输入中提取 query 并检索
 	_ = g.AddLambdaNode(nodeRetriever,
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
 			query := input["query"].(string)
@@ -89,13 +114,12 @@ Answer based on the context above:`),
 			if err != nil {
 				return nil, fmt.Errorf("retrieve failed: %w", err)
 			}
-			// 保留原始输入，添加检索结果
+
 			input["documents"] = docs
 			return input, nil
 		}),
 	)
 
-	// Formatter 节点：将检索结果格式化，并保留历史记录
 	_ = g.AddLambdaNode(nodeFormatter,
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
 			docs := input["documents"].([]*schema.Document)
@@ -117,13 +141,14 @@ Answer based on the context above:`),
 
 	_ = g.AddChatTemplateNode(nodeTemplate, chatTpl)
 	_ = g.AddChatModelNode(nodeModel, chatModel)
+	_ = g.AddToolsNode(nodeTools, toolsNode)
 
-	// 连接节点
 	_ = g.AddEdge(compose.START, nodeRetriever)
 	_ = g.AddEdge(nodeRetriever, nodeFormatter)
 	_ = g.AddEdge(nodeFormatter, nodeTemplate)
 	_ = g.AddEdge(nodeTemplate, nodeModel)
-	_ = g.AddEdge(nodeModel, compose.END)
+	_ = g.AddEdge(nodeModel, nodeTools)
+	_ = g.AddEdge(nodeTools, compose.END)
 
 	return g.Compile(ctx)
 }
