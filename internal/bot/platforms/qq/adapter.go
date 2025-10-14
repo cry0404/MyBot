@@ -3,6 +3,7 @@ package qq
 import (
 	"fmt"
 	"log"
+	"me/internal/bot/protocols/onebot"
 	"me/internal/bot/types"
 	"net/http"
 	"sync"
@@ -35,35 +36,6 @@ func NewQQAdapter(url, accessToken string) *QQAdapter {
 // SetMessageChannel 设置消息推送的目标 channel
 func (q *QQAdapter) SetMessageChannel(ch chan<- types.PlatformMessage) {
 	q.msgChan = ch
-}
-
-// OneBot v11 事件结构 - 支持所有事件类型
-type OneBotEvent struct {
-	// 通用字段
-	Time     int64  `json:"time"`
-	SelfID   int64  `json:"self_id"`
-	PostType string `json:"post_type"` // message/notice/request/meta_event
-
-	// 消息事件字段 (post_type = "message")
-	MessageType string `json:"message_type,omitempty"` // private/group
-	SubType     string `json:"sub_type,omitempty"`
-	MessageID   int64  `json:"message_id,omitempty"`
-	UserID      int64  `json:"user_id,omitempty"`
-	GroupID     int64  `json:"group_id,omitempty"`
-	Message     string `json:"message,omitempty"`
-	RawMessage  string `json:"raw_message,omitempty"`
-	Sender      struct {
-		UserID   int64  `json:"user_id"`
-		Nickname string `json:"nickname"`
-	} `json:"sender,omitempty"`
-
-	// 元事件字段 (post_type = "meta_event")
-	MetaEventType string `json:"meta_event_type,omitempty"` // heartbeat/lifecycle
-	Status        struct {
-		Online bool `json:"online"`
-		Good   bool `json:"good"`
-	} `json:"status,omitempty"`
-	Interval int64 `json:"interval,omitempty"`
 }
 
 func (q *QQAdapter) Start() error {
@@ -142,7 +114,7 @@ func (q *QQAdapter) receiveMessages() {
 		case <-q.stopChan:
 			return
 		default:
-			var event OneBotEvent
+			var event onebot.Event
 			err := q.conn.ReadJSON(&event)
 			if err != nil {
 				log.Printf("Error reading message from QQ: %v", err)
@@ -151,7 +123,7 @@ func (q *QQAdapter) receiveMessages() {
 
 			// 根据事件类型分别处理
 			switch event.PostType {
-			case "message":
+			case onebot.PostTypeMessage:
 				// 只有消息事件才转换并推送到 Bot 的统一 channel
 				if q.msgChan != nil {
 					msg := q.convertToPlatformMessage(&event)
@@ -164,20 +136,20 @@ func (q *QQAdapter) receiveMessages() {
 					log.Printf("Warning: message channel not set, message %d dropped", event.MessageID)
 				}
 
-			case "meta_event":
+			case onebot.PostTypeMetaEvent:
 				// 心跳包用来检测连接状态
-				if event.MetaEventType == "heartbeat" {
+				if event.MetaEventType == onebot.MetaEventTypeHeartbeat {
 					log.Printf("[QQ] Heartbeat received - online: %v, good: %v, interval: %dms",
 						event.Status.Online, event.Status.Good, event.Interval)
 				} else {
 					log.Printf("[QQ] Meta event: %s", event.MetaEventType)
 				}
 
-			case "notice":
+			case onebot.PostTypeNotice:
 				// 通知事件（群成员变动、好友添加等）
 				log.Printf("[QQ] Notice event - subtype: %s, user_id: %d", event.SubType, event.UserID)
 
-			case "request":
+			case onebot.PostTypeRequest:
 				// 请求事件（加好友请求、加群请求等）
 				log.Printf("[QQ] Request event - subtype: %s, user_id: %d", event.SubType, event.UserID)
 
@@ -188,7 +160,8 @@ func (q *QQAdapter) receiveMessages() {
 	}
 }
 
-func (q *QQAdapter) convertToPlatformMessage(event *OneBotEvent) types.PlatformMessage {
+// convertToPlatformMessage 将 OneBot 事件转换为平台无关的消息格式
+func (q *QQAdapter) convertToPlatformMessage(event *onebot.Event) types.PlatformMessage {
 	return types.PlatformMessage{
 		Platform:    "qq",
 		TimeStamp:   time.Unix(event.Time, 0),
