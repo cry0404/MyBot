@@ -4,7 +4,7 @@ services:
       - NAPCAT_UID=${NAPCAT_UID}
       - NAPCAT_GID=${NAPCAT_GID}
     ports:
-      - 3002:3000
+      - 3000:3000
       - 3001:3001
       - 6099:6099
     container_name: napcat
@@ -30,6 +30,32 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  qqbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: qqbot
+    restart: unless-stopped
+    # 使用 host 网络模式可以直接访问本机的 napcat 和 redis
+    # 如果需要使用 bridge 网络，需要调整 config.yaml 中的地址
+    network_mode: host
+    volumes:
+      # 映射配置目录到本地，方便修改配置
+      - ./config:/app/config:ro
+      # 映射数据目录到本地，方便管理文档
+      - ./data:/app/data:ro
+      # 映射日志目录，方便查看日志
+      - ./logs:/app/logs
+    depends_on:
+      redis-stack:
+        condition: service_healthy
+      napcat:
+        condition: service_started
+    environment:
+      # 可以通过环境变量覆盖配置文件中的 API Key
+      - ME_EMBED_API_KEY=${ME_EMBED_API_KEY:-}
+      - ME_OPENAI_API_KEY=${ME_OPENAI_API_KEY:-}
 
 volumes:
   redis-data:

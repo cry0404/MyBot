@@ -46,6 +46,15 @@ func (l *LoggerCallbacks) OnStartWithStreamInput(ctx context.Context, info *call
 	return ctx
 }
 
+// getMapKeys 获取 map 的所有 key（用于调试）
+func getMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
 // createRAGGraph 创建支持历史记录和 Tool 的 RAG Graph
 // 输入: map[string]any {"query": string, "message_histories": []*schema.Message, "message_type": string, "user_id": int64, "group_id": int64}
 // 输出: *schema.Message
@@ -87,28 +96,37 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 
 	// ChatTemplate 支持历史记录
 	chatTpl := prompt.FromMessages(schema.FString,
-		schema.SystemMessage("你现在需要基于检索到的内容，模仿 cry 的口吻来回答交流。注意，你现在就是 cry, 你不应该照搬我的博客中的内容，而是应该有总结有自己思想的简洁提炼回答。回答完成后，请使用 send_qq_message 工具发送消息给用户。"),
+		schema.SystemMessage(`你现在是 cry，需要根据检索到的内容回答用户问题， 记住你是在模仿 cry 本身，但并不是说就照搬他的博客原文，应该是对他博客中体现出来思想的总结。
+
+重要规则：
+1. 使用 cry 的口吻，结合个人思想简洁回答，不要照搬博客原文,记住，你应该是和平常说话一样，简短有力，并且减少使用我的聊天记录中没有使用过的 emoji
+2. 回答完成后，你必须调用 send_qq_message 工具将答案发送给用户
+3. 用户消息中会包含发送参数信息，请仔细提取这些参数用于工具调用
+4. 工具的 message 参数填写你的回答内容`),
 		schema.MessagesPlaceholder("message_histories", true), // 插入历史对话
-		schema.UserMessage(`Context:
+		schema.UserMessage(`检索上下文:
 {context}
 
-Question: {query}
+{query}
 
-Answer based on the context above:`),
+请基于检索内容回答问题，并使用工具发送回复。`),
 	)
 
 	const (
-		nodeRetriever = "retriever"
-		nodeFormatter = "formatter"
-		nodeTemplate  = "template"
-		nodeModel     = "model"
-		nodeTools     = "tools"
+		nodeRetriever    = "retriever"
+		nodeFormatter    = "formatter"
+		nodeDebug        = "debug"
+		nodeTemplate     = "template"
+		nodeModel        = "model"
+		nodeTools        = "tools"
+		nodeToolsHandler = "tools_handler"
 	)
 
 	g := compose.NewGraph[map[string]any, *schema.Message]()
 
 	_ = g.AddLambdaNode(nodeRetriever,
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
+			log.Printf("[Retriever] Input keys: %v", getMapKeys(input))
 			query := input["query"].(string)
 			docs, err := retriever.Retrieve(ctx, query)
 			if err != nil {
@@ -116,26 +134,75 @@ Answer based on the context above:`),
 			}
 
 			input["documents"] = docs
+			log.Printf("[Retriever] Output keys: %v", getMapKeys(input))
 			return input, nil
 		}),
 	)
 
 	_ = g.AddLambdaNode(nodeFormatter,
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
+			log.Printf("[Formatter] Input keys: %v", getMapKeys(input))
+
+			// 安全地获取字段，提供默认值
 			docs := input["documents"].([]*schema.Document)
 			query := input["query"].(string)
 			histories := input["message_histories"].([]*schema.Message)
+
+			messageType, ok := input["message_type"].(string)
+			if !ok {
+				log.Printf("[Formatter] Warning: message_type not found, using default 'private'")
+				messageType = "private"
+			}
+
+			userID, ok := input["user_id"].(int64)
+			if !ok {
+				log.Printf("[Formatter] Warning: user_id not found, using default 0")
+				userID = 0
+			}
+
+			groupID, ok := input["group_id"].(int64)
+			if !ok {
+				log.Printf("[Formatter] Warning: group_id not found, using default 0")
+				groupID = 0
+			}
 
 			var contextStr string
 			for i, doc := range docs {
 				contextStr += fmt.Sprintf("\n[Document %d]:\n%s\n", i+1, doc.Content)
 			}
 
-			return map[string]any{
+			// 将发送目标信息嵌入到 query 中，避免 MessagesPlaceholder 丢弃字段
+			enrichedQuery := fmt.Sprintf(`用户问题: %s
+
+回复目标信息:
+- 消息类型(message_type): %s
+- 用户ID(user_id): %d
+- 群组ID(group_id): %d
+
+重要：你必须使用 send_qq_message 工具发送回复，参数从上面的回复目标信息中获取。`,
+				query, messageType, userID, groupID)
+
+			output := map[string]any{
 				"context":           contextStr,
-				"query":             query,
-				"message_histories": histories, // 传递历史记录到模板
-			}, nil
+				"query":             enrichedQuery,
+				"message_histories": histories,
+			}
+
+			log.Printf("[Formatter] Output keys: %v", getMapKeys(output))
+			return output, nil
+		}),
+	)
+
+	// 调试节点 - 打印所有字段
+	_ = g.AddLambdaNode(nodeDebug,
+		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
+			log.Printf("[Debug] Input keys: %v", getMapKeys(input))
+			for k, v := range input {
+				if k != "message_histories" && k != "context" {
+					log.Printf("[Debug] %s = %v (type: %T)", k, v, v)
+				}
+			}
+			return input, nil
 		}),
 	)
 
@@ -143,12 +210,45 @@ Answer based on the context above:`),
 	_ = g.AddChatModelNode(nodeModel, chatModel)
 	_ = g.AddToolsNode(nodeTools, toolsNode)
 
+	// 添加 Lambda 节点处理 ToolsNode 的输出（[]*schema.Message -> *schema.Message）
+	_ = g.AddLambdaNode(nodeToolsHandler,
+		compose.InvokableLambda(func(ctx context.Context, input []*schema.Message) (*schema.Message, error) {
+			// ToolsNode 返回的是工具调用结果的消息数组
+			// 返回最后一条消息（通常是工具执行结果）
+			if len(input) == 0 {
+				return &schema.Message{
+					Role:    schema.Assistant,
+					Content: "No tool response",
+				}, nil
+			}
+			return input[len(input)-1], nil
+		}),
+	)
+
 	_ = g.AddEdge(compose.START, nodeRetriever)
 	_ = g.AddEdge(nodeRetriever, nodeFormatter)
-	_ = g.AddEdge(nodeFormatter, nodeTemplate)
+	_ = g.AddEdge(nodeFormatter, nodeDebug)
+	_ = g.AddEdge(nodeDebug, nodeTemplate)
 	_ = g.AddEdge(nodeTemplate, nodeModel)
-	_ = g.AddEdge(nodeModel, nodeTools)
-	_ = g.AddEdge(nodeTools, compose.END)
+
+	// 添加条件分支：如果消息包含 ToolCall，则执行工具；否则直接结束
+	_ = g.AddBranch(nodeModel, compose.NewGraphBranch(
+		func(ctx context.Context, msg *schema.Message) (string, error) {
+			if len(msg.ToolCalls) > 0 {
+				log.Printf("[Graph] ChatModel generated tool call, routing to ToolsNode")
+				return nodeTools, nil
+			}
+			log.Printf("[Graph] ChatModel did not generate tool call, ending")
+			return compose.END, nil
+		},
+		map[string]bool{
+			nodeTools:   true,
+			compose.END: true,
+		},
+	))
+
+	_ = g.AddEdge(nodeTools, nodeToolsHandler)
+	_ = g.AddEdge(nodeToolsHandler, compose.END)
 
 	return g.Compile(ctx)
 }

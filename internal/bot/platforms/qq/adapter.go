@@ -139,8 +139,15 @@ func (q *QQAdapter) receiveMessages() {
 			case onebot.PostTypeMetaEvent:
 				// 心跳包用来检测连接状态
 				if event.MetaEventType == onebot.MetaEventTypeHeartbeat {
-					log.Printf("[QQ] Heartbeat received - online: %v, good: %v, interval: %dms",
-						event.Status.Online, event.Status.Good, event.Interval)
+					// Status 可能是对象或字符串，需要类型断言
+					if statusMap, ok := event.Status.(map[string]interface{}); ok {
+						online, _ := statusMap["online"].(bool)
+						good, _ := statusMap["good"].(bool)
+						log.Printf("[QQ] Heartbeat received - online: %v, good: %v, interval: %dms",
+							online, good, event.Interval)
+					} else {
+						log.Printf("[QQ] Heartbeat received - interval: %dms", event.Interval)
+					}
 				} else {
 					log.Printf("[QQ] Meta event: %s", event.MetaEventType)
 				}
@@ -152,7 +159,8 @@ func (q *QQAdapter) receiveMessages() {
 			case onebot.PostTypeRequest:
 				// 请求事件（加好友请求、加群请求等）
 				log.Printf("[QQ] Request event - subtype: %s, user_id: %d", event.SubType, event.UserID)
-
+			case "message_sent":
+				log.Printf("[QQ] Sent success")
 			default:
 				log.Printf("[QQ] Unknown event type: %s", event.PostType)
 			}

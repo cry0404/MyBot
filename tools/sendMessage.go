@@ -11,10 +11,10 @@ import (
 
 // SendMessageInput 发送消息的输入参数
 type SendMessageInput struct {
-	MessageType string `json:"message_type" jsonschema:"required,enum=private,enum=group,description=message type: private for direct message or group for group message"`
-	UserID      int64  `json:"user_id" jsonschema:"description=user id for private message"`
-	GroupID     int64  `json:"group_id" jsonschema:"description=group id for group message"`
-	Message     string `json:"message" jsonschema:"required,description=the message content to send"`
+	MessageType string `json:"message_type,omitempty" jsonschema:"enum=private,enum=group,description=Optional. Defaults to 'private' if omitted."`
+	UserID      int64  `json:"user_id" jsonschema:"required,description=QQ user ID to send message to. Required for private messages. Use the user_id from context."`
+	GroupID     int64  `json:"group_id" jsonschema:"description=QQ group ID to send message to. Required for group messages (set to 0 for private messages). Use the group_id from context."`
+	Message     string `json:"message" jsonschema:"required,description=The actual message content to send to the user. This should be your answer to the user's question."`
 }
 
 // SendMessageOutput 发送消息的输出结果
@@ -34,9 +34,14 @@ type MessageSender interface {
 // 然后使用 NewTool 方法创建成 tool 绑定给 Node
 // 最后是使用 infertool 最为优雅
 
-//满足函数接口的闭包
+// 满足函数接口的闭包
 func sendMessageFunc(sender MessageSender) func(ctx context.Context, input *SendMessageInput) (*SendMessageOutput, error) {
 	return func(ctx context.Context, input *SendMessageInput) (*SendMessageOutput, error) {
+
+		// 若未提供 message_type，则默认使用 private
+		if input.MessageType == "" {
+			input.MessageType = onebot.MessageTypePrivate
+		}
 
 		if input.MessageType == onebot.MessageTypePrivate && input.UserID == 0 {
 			return &SendMessageOutput{
@@ -51,7 +56,6 @@ func sendMessageFunc(sender MessageSender) func(ctx context.Context, input *Send
 				Message: "group_id is required for group message",
 			}, nil
 		}
-
 
 		err := sender.SendMessage(input.MessageType, input.UserID, input.GroupID, input.Message)
 		if err != nil {
@@ -69,10 +73,11 @@ func sendMessageFunc(sender MessageSender) func(ctx context.Context, input *Send
 }
 
 // NewQQSendMessageTool 创建 QQ 发送消息的 Tool
+// 这里使用的是 websocket
 func NewQQSendMessageTool(sender MessageSender) (tool.InvokableTool, error) {
 	return utils.InferTool(
 		"send_qq_message",
-		"Send a message to QQ user or group. Use this tool when you need to reply to the user.",
+		"Send a message reply to QQ user or group. You MUST use this tool to send your answer back to the user. The message_type, user_id, and group_id will be provided in the context.",
 		sendMessageFunc(sender),
 	)
 }

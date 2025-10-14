@@ -22,11 +22,8 @@ type Event struct {
 
 	// 元事件字段 (post_type = "meta_event")
 	MetaEventType string `json:"meta_event_type,omitempty"` // heartbeat/lifecycle
-	Status        struct {
-		Online bool `json:"online"`
-		Good   bool `json:"good"`
-	} `json:"status,omitempty"`
-	Interval int64 `json:"interval,omitempty"`
+	Status        any    `json:"status,omitempty"`          // 可能是字符串(API响应)或对象(心跳包)
+	Interval      int64  `json:"interval,omitempty"`
 
 	// 通知事件字段 (post_type = "notice")
 	NoticeType string `json:"notice_type,omitempty"` // group_upload/group_admin/group_decrease 等

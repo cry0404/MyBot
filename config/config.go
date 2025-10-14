@@ -2,9 +2,53 @@ package config
 
 import (
 	"fmt"
-
 	"github.com/spf13/viper"
+	"strconv"
 )
+
+type LogLevel int
+
+const (
+	LogLevelDebug LogLevel = iota
+	LogLevelInfo
+	LogLevelWarn
+	LogLevelError
+)
+
+func (l *LogLevel) UnmarshalText(text []byte) error {
+	switch string(text) {
+	case "debug":
+		*l = LogLevelDebug
+	case "info":
+		*l = LogLevelInfo
+	case "warn":
+		*l = LogLevelWarn
+	case "error":
+		*l = LogLevelError
+	default:
+		if val, err := strconv.Atoi(string(text)); err == nil {
+			*l = LogLevel(val)
+			return nil
+		}
+		return fmt.Errorf("invalid log level: %s", text)
+	}
+	return nil
+}
+
+func (l LogLevel) String() string {
+	switch l {
+	case LogLevelDebug:
+		return "debug"
+	case LogLevelInfo:
+		return "info"
+	case LogLevelWarn:
+		return "warn"
+	case LogLevelError:
+		return "error"
+	default:
+		return fmt.Sprintf("unknown(%d)", l)
+	}
+}
 
 type Config struct {
 	Embedder  EmbedderConfig  `mapstructure:"embedder"`
@@ -12,6 +56,7 @@ type Config struct {
 	Redis     RedisConfig     `mapstructure:"redis"`
 	RAG       RAGConfig       `mapstructure:"rag"`
 	Bot       BotConfig       `mapstructure:"bot"`
+	Log       LogLevel        `mapstructure:"log"`
 }
 
 type BotConfig struct {
@@ -98,7 +143,7 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("rag.docs_dir", "./posts")
 	viper.SetDefault("rag.top_k", 5)
 	viper.SetDefault("rag.dimension", 1024)
-
+	viper.SetDefault("log", "info")
 	viper.SetDefault("bot.qq.enabled", false)
 	viper.SetDefault("bot.qq.napcat_ws_url", "ws://localhost:3001")
 	viper.SetDefault("bot.qq.access_token", "")

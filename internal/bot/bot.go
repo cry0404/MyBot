@@ -122,6 +122,9 @@ func (b *Bot) handleMessage(msg types.PlatformMessage) {
 		"group_id":          msg.GroupID,
 	}
 
+	log.Printf("[Bot] Invoking RAG graph with input: query=%s, message_type=%s, user_id=%d, group_id=%d",
+		msg.Message, msg.MessageType, msg.UserID, msg.GroupID)
+
 	response, err := b.RagGraph.Invoke(context.TODO(), input)
 	if err != nil {
 		log.Printf("Error invoking RAG graph: %v", err)
