@@ -1,6 +1,7 @@
 .env
 config/config.yaml
 posts/
+qq/
 Develop.md
 test/
 .DS_Store

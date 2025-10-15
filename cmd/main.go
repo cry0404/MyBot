@@ -49,7 +49,7 @@ func initInfrastructure(ctx context.Context, cfg *config.Config) (*ri.Client, *q
 		return nil, nil, nil, fmt.Errorf("create redis failed: %w", err)
 	}
 
-	embedder := rag.NewEmbedder(ctx, cfg.Embedder)
+	embedder := rag.NewEmbedder(ctx, cfg.RAG.Embedder)
 	splitter := rag.NewSplitter(ctx)
 	indexer := rag.Newindexer(redisClient, embedder)
 

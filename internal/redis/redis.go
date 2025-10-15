@@ -20,7 +20,7 @@ func NewRedis(ctx context.Context, cfg *config.Config) (*redis.Client, error) {
 		Protocol:      2,
 		UnstableResp3: true,
 	})
-	err := checkIndex(ctx, client, cfg.RAG.IndexName, cfg.RAG.KeyPrefix, cfg.RAG.Dimension)
+	err := checkIndex(ctx, client, cfg.RAG.IndexName, cfg.RAG.KeyPrefix, cfg.RAG.Embedder.Dimension)
 
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
