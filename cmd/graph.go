@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"me/config"
@@ -23,6 +24,9 @@ type LoggerCallbacks struct{}
 
 func (l *LoggerCallbacks) OnStart(ctx context.Context, info *callbacks.RunInfo, input callbacks.CallbackInput) context.Context {
 	log.Printf("[START] name: %v, type: %v, component: %v", info.Name, info.Type, info.Component)
+	if inputData, err := json.MarshalIndent(input, "", "  "); err == nil {
+		log.Printf("[START] Input: %s", string(inputData))
+	}
 	return ctx
 }
 
@@ -60,14 +64,15 @@ func getMapKeys(m map[string]any) []string {
 // 输出: *schema.Message
 func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAdapter) (compose.Runnable[map[string]any, *schema.Message], error) {
 	// 注册全局回调处理器
-	//callbacks.AppendGlobalHandlers(&LoggerCallbacks{})
-
+	if cfg.LogLevel == "debug" {
+		callbacks.AppendGlobalHandlers(&LoggerCallbacks{})
+	}
 	redisClient, err := redis.NewRedis(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create redis client failed: %w", err)
 	}
 
-	embedder := rag.NewEmbedder(ctx, cfg.Embedder)
+	embedder := rag.NewEmbedder(ctx, cfg.RAG.Embedder)
 	retriever := rag.NewRetriever(redisClient, embedder, cfg.RAG.IndexName)
 	baseChatModel := llm.NewChatModel(ctx, cfg.ChatModel)
 
@@ -96,13 +101,8 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 
 	// ChatTemplate 支持历史记录
 	chatTpl := prompt.FromMessages(schema.FString,
-		schema.SystemMessage(`你现在是 cry，需要根据检索到的内容回答用户问题， 记住你是在模仿 cry 本身，但并不是说就照搬他的博客原文，应该是对他博客中体现出来思想的总结。
+		schema.SystemMessage(cfg.Bot.Prompt),
 
-重要规则：
-1. 使用 cry 的口吻，结合个人思想简洁回答，不要照搬博客原文,记住，你应该是和平常说话一样，简短有力，并且减少使用我的聊天记录中没有使用过的 emoji
-2. 回答完成后，你必须调用 send_qq_message 工具将答案发送给用户
-3. 用户消息中会包含发送参数信息，请仔细提取这些参数用于工具调用
-4. 工具的 message 参数填写你的回答内容`),
 		schema.MessagesPlaceholder("message_histories", true), // 插入历史对话
 		schema.UserMessage(`检索上下文:
 {context}
@@ -116,6 +116,7 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 		nodeRetriever    = "retriever"
 		nodeFormatter    = "formatter"
 		nodeDebug        = "debug"
+		nodeBranch       = "branch"
 		nodeTemplate     = "template"
 		nodeModel        = "model"
 		nodeTools        = "tools"
@@ -124,6 +125,7 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 
 	g := compose.NewGraph[map[string]any, *schema.Message]()
 
+	//_ =
 	_ = g.AddLambdaNode(nodeRetriever,
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
 			log.Printf("[Retriever] Input keys: %v", getMapKeys(input))
@@ -143,7 +145,6 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
 			log.Printf("[Formatter] Input keys: %v", getMapKeys(input))
 
-			// 安全地获取字段，提供默认值
 			docs := input["documents"].([]*schema.Document)
 			query := input["query"].(string)
 			histories := input["message_histories"].([]*schema.Message)
@@ -171,7 +172,6 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 				contextStr += fmt.Sprintf("\n[Document %d]:\n%s\n", i+1, doc.Content)
 			}
 
-			// 将发送目标信息嵌入到 query 中，避免 MessagesPlaceholder 丢弃字段
 			enrichedQuery := fmt.Sprintf(`用户问题: %s
 
 回复目标信息:
@@ -194,17 +194,19 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 	)
 
 	// 调试节点 - 打印所有字段
-	_ = g.AddLambdaNode(nodeDebug,
-		compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
-			log.Printf("[Debug] Input keys: %v", getMapKeys(input))
-			for k, v := range input {
-				if k != "message_histories" && k != "context" {
-					log.Printf("[Debug] %s = %v (type: %T)", k, v, v)
+	if cfg.LogLevel == "debug" {
+		_ = g.AddLambdaNode(nodeDebug,
+			compose.InvokableLambda(func(ctx context.Context, input map[string]any) (map[string]any, error) {
+				log.Printf("[Debug] Input keys: %v", getMapKeys(input))
+				for k, v := range input {
+					if k != "message_histories" && k != "context" {
+						log.Printf("[Debug] %s = %v (type: %T)", k, v, v)
+					}
 				}
-			}
-			return input, nil
-		}),
-	)
+				return input, nil
+			}),
+		)
+	}
 
 	_ = g.AddChatTemplateNode(nodeTemplate, chatTpl)
 	_ = g.AddChatModelNode(nodeModel, chatModel)
@@ -226,11 +228,17 @@ func createRAGGraph(ctx context.Context, cfg *config.Config, qqAdapter *qq.QQAda
 	)
 
 	_ = g.AddEdge(compose.START, nodeRetriever)
-	_ = g.AddEdge(nodeRetriever, nodeFormatter)
-	_ = g.AddEdge(nodeFormatter, nodeDebug)
-	_ = g.AddEdge(nodeDebug, nodeTemplate)
-	_ = g.AddEdge(nodeTemplate, nodeModel)
 
+	//======== 根据发回来的内容在这里做过滤，然后来选择 memos 等内容 =====
+	_ = g.AddEdge(nodeRetriever, nodeFormatter)
+
+	if cfg.LogLevel == "debug" {
+		_ = g.AddEdge(nodeFormatter, nodeDebug)
+		_ = g.AddEdge(nodeDebug, nodeTemplate)
+	} else {
+		_ = g.AddEdge(nodeFormatter, nodeTemplate)
+	}
+		_ = g.AddEdge(nodeTemplate, nodeModel)
 	// 添加条件分支：如果消息包含 ToolCall，则执行工具；否则直接结束
 	_ = g.AddBranch(nodeModel, compose.NewGraphBranch(
 		func(ctx context.Context, msg *schema.Message) (string, error) {

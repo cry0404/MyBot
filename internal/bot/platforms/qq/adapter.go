@@ -137,9 +137,9 @@ func (q *QQAdapter) receiveMessages() {
 				}
 
 			case onebot.PostTypeMetaEvent:
-				// 心跳包用来检测连接状态
+
 				if event.MetaEventType == onebot.MetaEventTypeHeartbeat {
-					// Status 可能是对象或字符串，需要类型断言
+
 					if statusMap, ok := event.Status.(map[string]interface{}); ok {
 						online, _ := statusMap["online"].(bool)
 						good, _ := statusMap["good"].(bool)
@@ -153,11 +153,10 @@ func (q *QQAdapter) receiveMessages() {
 				}
 
 			case onebot.PostTypeNotice:
-				// 通知事件（群成员变动、好友添加等）
 				log.Printf("[QQ] Notice event - subtype: %s, user_id: %d", event.SubType, event.UserID)
 
 			case onebot.PostTypeRequest:
-				// 请求事件（加好友请求、加群请求等）
+
 				log.Printf("[QQ] Request event - subtype: %s, user_id: %d", event.SubType, event.UserID)
 			case "message_sent":
 				log.Printf("[QQ] Sent success")

@@ -3,64 +3,26 @@ package config
 import (
 	"fmt"
 	"github.com/spf13/viper"
-	"strconv"
+
 )
 
-type LogLevel int
 
-const (
-	LogLevelDebug LogLevel = iota
-	LogLevelInfo
-	LogLevelWarn
-	LogLevelError
-)
 
-func (l *LogLevel) UnmarshalText(text []byte) error {
-	switch string(text) {
-	case "debug":
-		*l = LogLevelDebug
-	case "info":
-		*l = LogLevelInfo
-	case "warn":
-		*l = LogLevelWarn
-	case "error":
-		*l = LogLevelError
-	default:
-		if val, err := strconv.Atoi(string(text)); err == nil {
-			*l = LogLevel(val)
-			return nil
-		}
-		return fmt.Errorf("invalid log level: %s", text)
-	}
-	return nil
-}
 
-func (l LogLevel) String() string {
-	switch l {
-	case LogLevelDebug:
-		return "debug"
-	case LogLevelInfo:
-		return "info"
-	case LogLevelWarn:
-		return "warn"
-	case LogLevelError:
-		return "error"
-	default:
-		return fmt.Sprintf("unknown(%d)", l)
-	}
-}
 
 type Config struct {
-	Embedder  EmbedderConfig  `mapstructure:"embedder"`
+	LogLevel  string 		  `mapstructure:"log"`
 	ChatModel ChatModelConfig `mapstructure:"chat_model"`
 	Redis     RedisConfig     `mapstructure:"redis"`
 	RAG       RAGConfig       `mapstructure:"rag"`
 	Bot       BotConfig       `mapstructure:"bot"`
-	Log       LogLevel        `mapstructure:"log"`
+
 }
 
 type BotConfig struct {
 	QQ QQConfig `mapstructure:"qq"`
+
+	Prompt string `mapstructure:"prompt"`
 }
 
 type QQConfig struct {
@@ -73,6 +35,7 @@ type EmbedderConfig struct {
 	APIKey  string `mapstructure:"api_key"`
 	Model   string `mapstructure:"model"`
 	BaseURL string `mapstructure:"base_url"`
+	Dimension int    `mapstructure:"dimension"`
 }
 
 type ChatModelConfig struct {
@@ -92,7 +55,7 @@ type RAGConfig struct {
 	KeyPrefix string `mapstructure:"key_prefix"`
 	DocsDir   string `mapstructure:"docs_dir"`
 	TopK      int    `mapstructure:"top_k"`
-	Dimension int    `mapstructure:"dimension"`
+	Embedder  EmbedderConfig  `mapstructure:"embedder"`
 }
 
 func LoadConfig() (*Config, error) {
@@ -104,10 +67,8 @@ func LoadConfig() (*Config, error) {
 	viper.SetEnvPrefix("ME")
 	viper.AutomaticEnv()
 
-	viper.BindEnv("embedder.api_key", "ME_EMBED_API_KEY")
-	viper.BindEnv("embedder.model", "ME_EMBED_MODEL_NAME")
-	viper.BindEnv("embedder.base_url", "ME_EMBED_BASEURL")
-
+	viper.BindEnv("prompt", "")
+	viper.BindEnv("log", "info")
 	viper.BindEnv("chat_model.api_key", "ME_OPENAI_API_KEY")
 	viper.BindEnv("chat_model.model", "ME_CHAT_MODEL_NAME")
 	viper.BindEnv("chat_model.base_url", "ME_OPENAI_BASE_URL")
@@ -120,7 +81,10 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("rag.key_prefix", "ME_KEY_PREFIX")
 	viper.BindEnv("rag.docs_dir", "ME_DOCS_DIR")
 	viper.BindEnv("rag.top_k", "ME_TOP_K")
-	viper.BindEnv("rag.dimension", "ME_DENSION")
+	viper.BindEnv("rag.embedder.dimension", "ME_DENSION")
+	viper.BindEnv("rag.embedder.api_key", "ME_EMBED_API_KEY")
+	viper.BindEnv("rag.embedder.model", "ME_EMBED_MODEL_NAME")
+	viper.BindEnv("rag.embedder.base_url", "ME_EMBED_BASEURL")
 
 	viper.BindEnv("bot.qq.enabled", "ME_QQ_ENABLED")
 	viper.BindEnv("bot.qq.napcat_ws_url", "ME_QQ_NAPCAT_WS_URL")
@@ -143,7 +107,7 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("rag.docs_dir", "./posts")
 	viper.SetDefault("rag.top_k", 5)
 	viper.SetDefault("rag.dimension", 1024)
-	viper.SetDefault("log", "info")
+
 	viper.SetDefault("bot.qq.enabled", false)
 	viper.SetDefault("bot.qq.napcat_ws_url", "ws://localhost:3001")
 	viper.SetDefault("bot.qq.access_token", "")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"me/internal/bot/protocols/onebot"
+	"strconv"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
@@ -12,8 +13,8 @@ import (
 // SendMessageInput 发送消息的输入参数
 type SendMessageInput struct {
 	MessageType string `json:"message_type,omitempty" jsonschema:"enum=private,enum=group,description=Optional. Defaults to 'private' if omitted."`
-	UserID      int64  `json:"user_id" jsonschema:"required,description=QQ user ID to send message to. Required for private messages. Use the user_id from context."`
-	GroupID     int64  `json:"group_id" jsonschema:"description=QQ group ID to send message to. Required for group messages (set to 0 for private messages). Use the group_id from context."`
+	UserID      string `json:"user_id" jsonschema:"required,description=QQ user ID to send message to. Required for private messages. Use the user_id from context."`
+	GroupID     string `json:"group_id" jsonschema:"description=QQ group ID to send message to. Required for group messages (set to '0' for private messages). Use the group_id from context."`
 	Message     string `json:"message" jsonschema:"required,description=The actual message content to send to the user. This should be your answer to the user's question."`
 }
 
@@ -43,21 +44,37 @@ func sendMessageFunc(sender MessageSender) func(ctx context.Context, input *Send
 			input.MessageType = onebot.MessageTypePrivate
 		}
 
-		if input.MessageType == onebot.MessageTypePrivate && input.UserID == 0 {
+		userID, err := strconv.ParseInt(input.UserID, 10, 64)
+		if err != nil && input.UserID != "" {
+			return &SendMessageOutput{
+				Success: false,
+				Message: fmt.Sprintf("invalid user_id: %v", err),
+			}, nil
+		}
+
+		groupID, err := strconv.ParseInt(input.GroupID, 10, 64)
+		if err != nil && input.GroupID != "" {
+			return &SendMessageOutput{
+				Success: false,
+				Message: fmt.Sprintf("invalid group_id: %v", err),
+			}, nil
+		}
+
+		if input.MessageType == onebot.MessageTypePrivate && userID == 0 {
 			return &SendMessageOutput{
 				Success: false,
 				Message: "user_id is required for private message",
 			}, nil
 		}
 
-		if input.MessageType == onebot.MessageTypeGroup && input.GroupID == 0 {
+		if input.MessageType == onebot.MessageTypeGroup && groupID == 0 {
 			return &SendMessageOutput{
 				Success: false,
 				Message: "group_id is required for group message",
 			}, nil
 		}
 
-		err := sender.SendMessage(input.MessageType, input.UserID, input.GroupID, input.Message)
+		err = sender.SendMessage(input.MessageType, userID, groupID, input.Message)
 		if err != nil {
 			return &SendMessageOutput{
 				Success: false,
